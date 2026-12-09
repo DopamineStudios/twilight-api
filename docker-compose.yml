@@ -1,0 +1,58 @@
+services:
+  twilight-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PRISMLM_REPO: ${PRISMLM_REPO:-https://github.com/PrismML-Eng/llama.cpp}
+        PRISMLM_REF: ${PRISMLM_REF:-prism}
+        CUDA_ARCHITECTURES: ${CUDA_ARCHITECTURES:-}
+    container_name: twilight-api
+    restart: unless-stopped
+    environment:
+      - PORT
+      - BACKEND_PORT
+      - NGL=${NGL:-99}
+      - CTX_SIZE=${CTX_SIZE:-8192}
+      - PARALLEL=${PARALLEL:-4}
+      - CACHE_TYPE_K=${CACHE_TYPE_K:-q4_0}
+      - CACHE_TYPE_V=${CACHE_TYPE_V:-q4_0}
+      - FLASH_ATTN=${FLASH_ATTN:-on}
+      - API_KEY=${API_KEY}
+      - LIMITLESS_API_KEY=${LIMITLESS_API_KEY}
+      - RATE_LIMIT_RPM=${RATE_LIMIT_RPM:-12}
+      - HF_TOKEN=${HF_TOKEN}
+      - HF_MODEL_REPO=${HF_MODEL_REPO}
+      - HF_MODEL_FILE=${HF_MODEL_FILE}
+      - HF_MMPROJ_FILE=${HF_MMPROJ_FILE}
+      - MODELS_DIR=/data/models
+      - HF_HOME=/data/hf_cache
+    volumes:
+      - twilight_data:/data
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - twilight-net
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: twilight-api-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN}
+    depends_on:
+      - twilight-api
+    networks:
+      - twilight-net
+
+volumes:
+  twilight_data:
+    name: twilight_data
+
+networks:
+  twilight-net:
+    driver: bridge

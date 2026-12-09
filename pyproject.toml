@@ -1,0 +1,37 @@
+[project]
+name = "twilight-api"
+version = "0.1.0"
+description = "Portable inference API service for Twilight AI project"
+readme = "README.md"
+requires-python = ">=3.15"
+dependencies = [
+    "huggingface-hub>=2.6.0",
+    "requests>=2.34.2",
+    "fastapi>=0.166.0",
+    "uvicorn>=0.56.0",
+    "httpx>=0.29.0",
+]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+addopts = "-n auto"
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.coverage.run]
+source = ["scripts"]
+omit = ["tests/*"]
+
+[build-system]
+requires = ["setuptools>=84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[dependency-groups]
+dev = [
+    "aioresponses>=0.7.9",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "pytest-xdist>=3.8.0",
+]
