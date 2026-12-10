@@ -40,7 +40,7 @@ Follow these steps to set up and run Twilight API locally:
    docker compose up --build -d
    ```
 
--# The project and its instructions have been built and tested for Linux. If using a Microslop Winshit operating system, please don't bother us with any issues you may face; they will be ignored and deleted.
+<small>The project and its instructions have been built and tested for Linux. If using a Microslop Winshit operating system, please don't bother us with any issues you may face; they will be ignored and deleted.
 
 ---
 
