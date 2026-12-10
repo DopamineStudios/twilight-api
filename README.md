@@ -10,7 +10,7 @@ A **Dopamine Studios** Project.
 
 If you want to use the official hosted version of Twilight API rather than self-hosting, you can connect directly to our public endpoint:
 
-* **API URL:** `https://api.twilight.dopaminestudios.in`
+* **API URL:** `https://twilight-api.dopaminestudios.in`
 * **Public API Key:** `you-really-dont-need-an-API-key-for-twilight-api-as-it-is-free-to-use` *(subject to rate limits of 12 requests per minute)*
 
 This API is completely free to use for everyone, but having an API key helps filter out most bots and abuse.
