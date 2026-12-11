@@ -71,6 +71,8 @@ Follow these steps to set up and run Twilight API locally:
 
 * **Rate Limiting & Limitless Keys:** Built-in sliding window rate limiting (12 RPM) for standard API keys with frictionless public access, alongside a private `LIMITLESS_API_KEY` bypass for trusted bots and services.
 
+* **Delegate Generation:** Automatically delegates requests to a remote llama.cpp server via [`DELEGATE_BASE_URL`](.env.example:15) and [`DELEGATE_API_KEY`](.env.example:16) when free GPU VRAM drops below 900 MB, preserving full image and multimodal payloads without local resource constraints.
+
 * **Portable & Self-Contained:** Multi-stage Docker setup with automated dependency locking via `uv` and persistent volume caching for Hugging Face assets.
 
 * **Zero LAN Exposure:** Securely tunnelled through Cloudflare with API key protection.

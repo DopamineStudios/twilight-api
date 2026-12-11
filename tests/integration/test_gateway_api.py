@@ -1,5 +1,5 @@
 import os
-from unittest.mock import patch, AsyncMock
+from unittest.mock import patch, AsyncMock, MagicMock
 import pytest
 from fastapi.testclient import TestClient
 from fastapi import HTTPException
@@ -176,3 +176,101 @@ def test_vram_guard_payload_stripping(client):
         assert len(msg_content) == 1
         assert msg_content[0]["type"] == "text"
         assert "images" not in sent_data["messages"][0]
+
+
+def test_delegation_when_vram_low_and_delegate_set(client):
+    import scripts.gateway
+    original_delegate_url = scripts.gateway.DELEGATE_BASE_URL
+    original_delegate_key = scripts.gateway.DELEGATE_API_KEY
+    original_delegate_client = scripts.gateway.delegate_client
+
+    scripts.gateway.DELEGATE_BASE_URL = "http://delegate-server:8080"
+    scripts.gateway.DELEGATE_API_KEY = "test-delegate-key"
+    mock_del_client = MagicMock()
+    mock_del_client.send = AsyncMock()
+    scripts.gateway.delegate_client = mock_del_client
+
+    try:
+        with patch("scripts.gateway.ensure_backend_running", new_callable=AsyncMock) as mock_ensure, \
+             patch("scripts.gateway.get_free_vram_mb", return_value=800), \
+             patch.object(mock_del_client, "send", new_callable=AsyncMock) as mock_send:
+
+            mock_response = AsyncMock()
+            mock_response.status_code = 200
+            async def mock_aiter():
+                yield b"delegated-response"
+            mock_response.aiter_bytes = mock_aiter
+            mock_response.headers = {}
+            mock_send.return_value = mock_response
+
+            payload = {
+                "model": "test-model",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "Hello"},
+                            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,..."}}
+                        ],
+                        "images": ["some-image"]
+                    }
+                ],
+                "images": ["top-level-image"],
+                "reasoning": "high"
+            }
+
+            response = client.post("/v1/chat/completions", json=payload)
+            assert response.status_code == 200
+
+            # Verify local backend was NOT ensured / run
+            mock_ensure.assert_not_called()
+
+            # Verify delegate_client was used and payload was NOT stripped
+            mock_del_client.build_request.assert_called_once()
+            _, kwargs = mock_del_client.build_request.call_args
+            sent_content = kwargs.get("content")
+            import json
+            sent_data = json.loads(sent_content.decode("utf-8"))
+
+            assert "images" in sent_data
+            assert sent_data["images"] == ["top-level-image"]
+            assert sent_data["reasoning"] == "none"
+            assert sent_data["thinking"] == "none"
+            assert "images" in sent_data["messages"][0]
+
+            # Verify delegate API key header was injected
+            headers = kwargs.get("headers", {})
+            assert headers.get("authorization") == "Bearer test-delegate-key"
+    finally:
+        scripts.gateway.DELEGATE_BASE_URL = original_delegate_url
+        scripts.gateway.DELEGATE_API_KEY = original_delegate_key
+        scripts.gateway.delegate_client = original_delegate_client
+
+
+def test_no_delegation_when_vram_high_even_if_delegate_set(client):
+    import scripts.gateway
+    original_delegate_url = scripts.gateway.DELEGATE_BASE_URL
+    scripts.gateway.DELEGATE_BASE_URL = "http://delegate-server:8080"
+
+    try:
+        with patch("scripts.gateway.ensure_backend_running", new_callable=AsyncMock) as mock_ensure, \
+             patch("scripts.gateway.get_free_vram_mb", return_value=4096), \
+             patch("scripts.gateway.client.build_request") as mock_build, \
+             patch("scripts.gateway.client.send", new_callable=AsyncMock) as mock_send:
+
+            mock_response = AsyncMock()
+            mock_response.status_code = 200
+            async def mock_aiter():
+                yield b"local-response"
+            mock_response.aiter_bytes = mock_aiter
+            mock_response.headers = {}
+            mock_send.return_value = mock_response
+
+            payload = {"model": "test-model", "messages": [{"role": "user", "content": "hi"}]}
+            response = client.post("/v1/chat/completions", json=payload)
+            assert response.status_code == 200
+
+            # Verify local backend WAS ensured
+            mock_ensure.assert_awaited_once()
+    finally:
+        scripts.gateway.DELEGATE_BASE_URL = original_delegate_url

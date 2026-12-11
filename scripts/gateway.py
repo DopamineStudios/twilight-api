@@ -20,6 +20,8 @@ async def lifespan(app: FastAPI):
     if llama_process is not None and llama_process.poll() is None:
         llama_process.terminate()
     await client.aclose()
+    if delegate_client is not None:
+        await delegate_client.aclose()
 
 app = FastAPI(title="Twilight API Gateway", lifespan=lifespan)
 
@@ -27,6 +29,8 @@ BACKEND_PORT = os.getenv("BACKEND_PORT", "6767")
 BACKEND_URL = f"http://127.0.0.1:{BACKEND_PORT}"
 API_KEY = os.getenv("API_KEY", "you-really-dont-need-an-API-key-for-twilight-api-as-it-is-free-to-use")
 LIMITLESS_API_KEY = os.getenv("LIMITLESS_API_KEY", "")
+DELEGATE_BASE_URL = os.getenv("DELEGATE_BASE_URL", "")
+DELEGATE_API_KEY = os.getenv("DELEGATE_API_KEY", "")
 RATE_LIMIT_RPM = int(os.getenv("RATE_LIMIT_RPM", "12"))
 IDLE_TIMEOUT_SECONDS = int(os.getenv("IDLE_TIMEOUT_SECONDS", "30"))
 
@@ -96,10 +100,26 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     return error_response(500, f"Internal Server Error: {str(exc)}", "internal_server_error")
 
 
+def enforce_no_reasoning(data: dict) -> dict:
+    data["reasoning"] = "none"
+    data["reasoning_budget"] = 0
+    data["reasoning_format"] = "none"
+    data["reasoning_effort"] = "none"
+    data["thinking"] = "none"
+    if "chat_template_kwargs" not in data or not isinstance(data["chat_template_kwargs"], dict):
+        data["chat_template_kwargs"] = {}
+    data["chat_template_kwargs"]["enable_thinking"] = False
+    return data
+
+
 # Simple sliding window rate limiter: rate_key -> list of timestamps
 request_history = defaultdict(list)
 
 client = httpx.AsyncClient(base_url=BACKEND_URL, timeout=None)
+delegate_client = httpx.AsyncClient(
+    base_url=DELEGATE_BASE_URL,
+    timeout=httpx.Timeout(60.0, connect=10.0)
+) if DELEGATE_BASE_URL else None
 
 # Model lifecycle state
 llama_process = None
@@ -294,6 +314,48 @@ async def gateway_middleware(request: Request, call_next):
 
         # Update last request time and ensure backend is running only for targeted AI/model endpoints
         if effective_path in VALID_ENDPOINTS:
+            free_mb = get_free_vram_mb()
+            if free_mb < 900 and DELEGATE_BASE_URL and delegate_client is not None:
+                print(f"[Twilight API Delegate Guard] Free VRAM is {free_mb} MB (< 900 MB) and DELEGATE_BASE_URL is configured. Delegating request to {DELEGATE_BASE_URL}...")
+                url = httpx.URL(path=effective_path, query=request.url.query.encode("utf-8"))
+                headers = dict(request.headers)
+                headers.pop("host", None)
+                if DELEGATE_API_KEY:
+                    headers["authorization"] = f"Bearer {DELEGATE_API_KEY}"
+
+                req_content = await request.body()
+                content_type = request.headers.get("content-type", "")
+                if "application/json" in content_type and req_content:
+                    try:
+                        data = json.loads(req_content)
+                        if isinstance(data, dict):
+                            data = enforce_no_reasoning(data)
+                            req_content = json.dumps(data).encode("utf-8")
+                            if "content-length" in headers:
+                                headers["content-length"] = str(len(req_content))
+                    except Exception as e:
+                        print(f"[Twilight API Delegate Gateway] Error enforcing reasoning: {e}")
+
+                req = delegate_client.build_request(
+                    method=request.method,
+                    url=url,
+                    headers=headers,
+                    content=req_content
+                )
+                r = await delegate_client.send(req, stream=True)
+                if r.status_code == 404:
+                    return error_response(404, f"Not Found: The requested endpoint '{path}' was not found on delegate API.", "not_found_error")
+
+                resp_headers = dict(r.headers)
+                resp_headers.pop("content-length", None)
+                resp_headers.pop("content-encoding", None)
+
+                return StreamingResponse(
+                    r.aiter_bytes(),
+                    status_code=r.status_code,
+                    headers=resp_headers
+                )
+
             last_request_time = time.time()
             await ensure_backend_running()
 
@@ -333,14 +395,7 @@ async def gateway_middleware(request: Request, call_next):
                                                 new_content.append(part)
                                         msg["content"] = new_content
 
-                    data["reasoning"] = "none"
-                    data["reasoning_budget"] = 0
-                    data["reasoning_format"] = "none"
-                    data["reasoning_effort"] = "none"
-                    data["thinking"] = "none"
-                    if "chat_template_kwargs" not in data or not isinstance(data["chat_template_kwargs"], dict):
-                        data["chat_template_kwargs"] = {}
-                    data["chat_template_kwargs"]["enable_thinking"] = False
+                    data = enforce_no_reasoning(data)
                     req_content = json.dumps(data).encode("utf-8")
                     if "content-length" in headers:
                         headers["content-length"] = str(len(req_content))
